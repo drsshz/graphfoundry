@@ -1,0 +1,180 @@
+apiVersion: ray.io/v1
+kind: RayService
+metadata:
+  name: graphfoundry
+  labels:
+    app.kubernetes.io/name: graphfoundry
+spec:
+  serveConfigV2: |
+    applications:
+      - name: graphrag
+        import_path: graphfoundry.serve.app:app
+        route_prefix: /
+        deployments:
+          - name: graphrag-inference
+            num_replicas: auto
+            autoscaling_config:
+              min_replicas: 1
+              max_replicas: 2
+              target_ongoing_requests: 1
+              upscale_delay_s: 0
+              downscale_delay_s: 60
+            max_replicas_per_node: 1
+            max_ongoing_requests: 1
+            max_queued_requests: 8
+            ray_actor_options:
+              num_cpus: 1
+  rayClusterConfig:
+    rayVersion: "2.61.0"
+    enableInTreeAutoscaling: true
+    autoscalerOptions:
+      version: v2
+      upscalingMode: Default
+    headGroupSpec:
+      rayStartParams:
+        dashboard-host: "0.0.0.0"
+        num-cpus: "0"
+        object-store-memory: "268435456"
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: graphfoundry-ray-head
+        spec:
+          containers:
+            - name: ray-head
+              image: graphfoundry:phase-08.1
+              imagePullPolicy: IfNotPresent
+              env:
+                - name: RAY_AUTH_MODE
+                  value: disabled
+                - name: GF_NEO4J__URI
+                  value: bolt://graphfoundry-neo4j:7687
+                - name: GF_NEO4J__USERNAME
+                  valueFrom:
+                    secretKeyRef:
+                      name: graphfoundry-neo4j-reader
+                      key: username
+                - name: GF_NEO4J__PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: graphfoundry-neo4j-reader
+                      key: password
+                - name: GF_NEO4J__DATABASE
+                  value: neo4j
+                - name: GF_MODEL__MODEL_PATH
+                  value: /opt/models/smollm2-360m-instruct
+                - name: GF_MODEL__TORCH_THREADS
+                  value: "2"
+                - name: GF_MODEL__MAX_PROMPT_TOKENS
+                  value: "1024"
+                - name: GF_MODEL__MAX_NEW_TOKENS
+                  value: "128"
+              ports:
+                - name: dashboard
+                  containerPort: 8265
+                - name: gcs
+                  containerPort: 6379
+                - name: client
+                  containerPort: 10001
+                - name: serve
+                  containerPort: 8000
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 2Gi
+                limits:
+                  cpu: "2"
+                  memory: 2Gi
+            - name: ray-readiness
+              image: graphfoundry:phase-08.1
+              imagePullPolicy: IfNotPresent
+              command: [sh, -ec]
+              args:
+                - >-
+                  until python -c "import urllib.request;
+                  urllib.request.urlopen('http://127.0.0.1:52365/api/local_raylet_healthz', timeout=2).read()";
+                  do sleep 2; done; sleep 86400
+              readinessProbe:
+                exec:
+                  command:
+                    - python
+                    - -c
+                    - >-
+                      import urllib.request;
+                      urllib.request.urlopen("http://127.0.0.1:52365/api/local_raylet_healthz", timeout=2).read()
+                initialDelaySeconds: 10
+                periodSeconds: 5
+                timeoutSeconds: 3
+                failureThreshold: 24
+    workerGroupSpecs:
+      - groupName: cpu-workers
+        replicas: 1
+        minReplicas: 1
+        maxReplicas: 2
+        idleTimeoutSeconds: 60
+        rayStartParams:
+          num-cpus: "2"
+          memory: "3221225472"
+          object-store-memory: "268435456"
+        template:
+          metadata:
+            labels:
+              app.kubernetes.io/name: graphfoundry-ray-worker
+          spec:
+            containers:
+              - name: ray-worker
+                image: graphfoundry:phase-08.1
+                imagePullPolicy: IfNotPresent
+                env:
+                  - name: RAY_AUTH_MODE
+                    value: disabled
+                  - name: GF_NEO4J__URI
+                    value: bolt://graphfoundry-neo4j:7687
+                  - name: GF_NEO4J__USERNAME
+                    valueFrom:
+                      secretKeyRef:
+                        name: graphfoundry-neo4j-reader
+                        key: username
+                  - name: GF_NEO4J__PASSWORD
+                    valueFrom:
+                      secretKeyRef:
+                        name: graphfoundry-neo4j-reader
+                        key: password
+                  - name: GF_NEO4J__DATABASE
+                    value: neo4j
+                  - name: GF_MODEL__MODEL_PATH
+                    value: /opt/models/smollm2-360m-instruct
+                  - name: GF_MODEL__TORCH_THREADS
+                    value: "2"
+                  - name: GF_MODEL__MAX_PROMPT_TOKENS
+                    value: "1024"
+                  - name: GF_MODEL__MAX_NEW_TOKENS
+                    value: "128"
+                resources:
+                  requests:
+                    cpu: "2"
+                    memory: 3584Mi
+                  limits:
+                    cpu: "2"
+                    memory: 3584Mi
+              - name: ray-readiness
+                image: graphfoundry:phase-08.1
+                imagePullPolicy: IfNotPresent
+                command: [sh, -ec]
+                args:
+                  - >-
+                    until python -c "import urllib.request;
+                    urllib.request.urlopen('http://127.0.0.1:52365/api/local_raylet_healthz', timeout=2).read()";
+                    do sleep 2; done; sleep 86400
+                readinessProbe:
+                  exec:
+                    command:
+                      - python
+                      - -c
+                      - >-
+                        import urllib.request;
+                        urllib.request.urlopen("http://127.0.0.1:52365/api/local_raylet_healthz", timeout=2).read()
+                  initialDelaySeconds: 10
+                  periodSeconds: 5
+                  timeoutSeconds: 3
+                  failureThreshold: 24

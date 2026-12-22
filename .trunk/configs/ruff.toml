@@ -1,0 +1,25 @@
+# GraphFoundry Python linting and formatting configuration.
+
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[lint]
+select = [
+  "E",   # Pycodestyle errors
+  "W",   # Pycodestyle warnings
+  "F",   # Pyflakes
+  "I",   # Import sorting
+  "B",   # Bugbear
+  "UP",  # Python upgrades
+  "SIM", # Code simplification
+  "ANN", # Type annotations
+  "D3",  # Docstring formatting
+]
+
+ignore = ["E501"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

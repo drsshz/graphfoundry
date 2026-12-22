@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Testing and code quality
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Secrets
+.env
+.env.*
+!.env.example
+secrets/
+
+# Generated ML artifacts
+artifacts/
+checkpoints/
+/datasets/
+/notebooks/data/
+mlruns/
+logs/
+
+# Operating system
+.DS_Store
+Thumbs.db

@@ -1,0 +1,80 @@
+{
+  "annotations": { "list": [] },
+  "editable": false,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "GraphRAG /ask requests per second",
+      "targets": [
+        {
+          "expr": "sum(rate(ray_serve_num_http_requests_total{application=\"graphrag\",route=\"/ask\"}[5m]))",
+          "legendFormat": "requests/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 }
+    },
+    {
+      "type": "timeseries",
+      "title": "GraphRAG /ask p95 latency",
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ray_serve_http_request_latency_ms_bucket{application=\"graphrag\",route=\"/ask\"}[5m])))",
+          "legendFormat": "p95 ms"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "ms" } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ray node CPU utilization",
+      "targets": [
+        {
+          "expr": "ray_node_cpu_utilization",
+          "legendFormat": "{{RayNodeType}} {{ip}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 }
+    },
+    {
+      "type": "timeseries",
+      "title": "Ray node memory used",
+      "targets": [
+        {
+          "expr": "100 * ray_node_mem_used / ray_node_mem_total",
+          "legendFormat": "{{RayNodeType}} {{ip}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 }
+    },
+    {
+      "type": "stat",
+      "title": "Healthy Serve replicas",
+      "targets": [
+        {
+          "expr": "sum(ray_serve_deployment_replica_healthy{application=\"graphrag\",deployment=\"graphrag-inference\"})",
+          "legendFormat": "healthy replicas"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 16 }
+    },
+    {
+      "type": "stat",
+      "title": "Ray nodes",
+      "targets": [
+        { "expr": "count(ray_node_cpu_count)", "legendFormat": "scraped nodes" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 16 }
+    }
+  ],
+  "schemaVersion": 39,
+  "tags": ["graphfoundry", "ray", "graphrag"],
+  "title": "GraphFoundry Ray Serve",
+  "uid": "graphfoundry-ray-serve",
+  "version": 1
+}

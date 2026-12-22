@@ -1,0 +1,46 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: graphfoundry-neo4j-reader-bootstrap
+  labels:
+    app.kubernetes.io/name: graphfoundry-neo4j-reader-bootstrap
+spec:
+  backoffLimit: 12
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: graphfoundry-neo4j-reader-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: bootstrap
+          image: neo4j:5.26.35-community@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c419d0c10296fe6ecf3fd5
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: graphfoundry-neo4j-admin
+                  key: username
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: graphfoundry-neo4j-admin
+                  key: password
+            - name: READER_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: graphfoundry-neo4j-reader
+                  key: password
+          command: [sh, -ec]
+          args:
+            - >-
+              until cypher-shell -a bolt://graphfoundry-neo4j:7687 -u "$ADMIN_USERNAME"
+              -p "$ADMIN_PASSWORD" "RETURN 1" >/dev/null 2>&1; do sleep 2; done;
+              cypher-shell -a bolt://graphfoundry-neo4j:7687 -u "$ADMIN_USERNAME"
+              -p "$ADMIN_PASSWORD" -d system --param "password => '$READER_PASSWORD'"
+              "CREATE USER graphfoundry_reader IF NOT EXISTS SET PASSWORD \$password CHANGE NOT REQUIRED";
+              cypher-shell -a bolt://graphfoundry-neo4j:7687 -u graphfoundry_reader
+              -p "$READER_PASSWORD" -d neo4j "RETURN 1" >/dev/null;
+              echo reader-auth-ok;

@@ -1,0 +1,74 @@
+[project]
+name = "graphfoundry"
+version = "0.1.0"
+description = "Distributed GraphRAG research and inference platform"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "alembic==1.20.1",
+  "loguru==0.8.0",
+  "psycopg[binary]==3.3.10",
+  "pyarrow==26.0.1",
+  "polars==2.2.0",
+  "pydantic>=2.14.4",
+  "pydantic-settings>=2.16.4",
+  "ray[data,default,serve]==2.61.0",
+  "sqlalchemy==2.0.59",
+  "neo4j==6.4.0",
+  "transformers==4.57.3",
+  "torch==2.9.1",
+]
+
+[project.scripts]
+graphfoundry-cluster-inventory = "graphfoundry.cluster_inventory:main"
+
+[build-system]
+requires = ["uv_build>=0.13.15,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py313"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # Style errors
+  "W",   # Style warnings
+  "F",   # Pyflakes
+  "I",   # Import sorting
+  "B",   # Bugbear
+  "UP",  # Python upgrades
+  "SIM", # Simplifications
+  "ANN", # Type annotations
+]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.pyright]
+pythonVersion = "3.13"
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+include = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "integration: requires running integration services or a Ray cluster",
+  "fault: intentionally terminates a Ray worker container",
+  "storage: requires a running S3-compatible object-storage service",
+  "postgres: requires a running PostgreSQL service",
+]
+
+[dependency-groups]
+dev = ["py>=1.11.0", "pytest>=9.2.0", "pytest-cov>=7.1.0"]
+notebooks = [
+  "ipykernel>=6.29,<7",
+  "nbclient>=0.10,<1",
+  "nbformat>=5.10,<6",
+  "networkx>=3.4,<4",
+  "plotly>=6,<7",
+]

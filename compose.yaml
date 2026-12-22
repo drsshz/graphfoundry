@@ -1,0 +1,229 @@
+name: graphfoundry
+
+x-ray-common: &ray-common
+  image: graphfoundry:phase-04
+  pull_policy: never
+  environment:
+    RAY_AUTH_MODE: disabled
+    AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+    GF_NEO4J__URI: bolt://neo4j:7687
+    GF_NEO4J__USERNAME: neo4j
+    GF_NEO4J__PASSWORD: ${GF_NEO4J__PASSWORD:?Set GF_NEO4J__PASSWORD in .env}
+    GF_NEO4J__DATABASE: neo4j
+    GF_MODEL__MODEL_ID: ${GF_MODEL__MODEL_ID:-HuggingFaceTB/SmolLM2-360M-Instruct}
+    GF_MODEL__REVISION: ${GF_MODEL__REVISION:-a10cc1512eabd3dde888204e902eca88bddb4951}
+    GF_MODEL__MODEL_PATH: ${GF_MODEL__MODEL_PATH:-/opt/models/smollm2-360m-instruct}
+    GF_MODEL__TORCH_THREADS: ${GF_MODEL__TORCH_THREADS:-2}
+    GF_MODEL__MAX_PROMPT_TOKENS: ${GF_MODEL__MAX_PROMPT_TOKENS:-1024}
+    GF_MODEL__MAX_NEW_TOKENS: ${GF_MODEL__MAX_NEW_TOKENS:-128}
+    GF_MODEL__SERVE_REPLICAS: ${GF_MODEL__SERVE_REPLICAS:-1}
+  networks:
+    - ray-network
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    driver: local
+    options:
+      max-size: 10m
+      max-file: "3"
+  restart: unless-stopped
+  stop_grace_period: 60s
+
+services:
+  ray-head:
+    <<: *ray-common
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    shm_size: ${GF_RAY_HEAD_SHM_SIZE:-512m}
+    mem_limit: ${GF_RAY_HEAD_MEMORY:-2g}
+    cpus: ${GF_RAY_HEAD_DOCKER_CPUS:-2}
+    hostname: ${COMPOSE_PROJECT_NAME:-graphfoundry}-ray-head
+    command:
+      - sh
+      - -ec
+      - >-
+        exec ray start --head --node-name=${COMPOSE_PROJECT_NAME:-graphfoundry}-ray-head
+        --port=6379 --dashboard-host=0.0.0.0
+        --dashboard-port=8265 --num-cpus=0
+        --object-store-memory=${GF_RAY_HEAD_OBJECT_STORE_BYTES:-268435456} --block
+    ports:
+      - "127.0.0.1:${GF_RAY_DASHBOARD_PORT:-8265}:8265"
+      - "127.0.0.1:${GF_RAY_SERVE_PORT:-18000}:8000"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          ray health-check --address=127.0.0.1:6379
+          && python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8265/api/gcs_healthz', timeout=2).read()"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+  ray-worker:
+    <<: *ray-common
+    depends_on:
+      ray-head:
+        condition: service_healthy
+    shm_size: ${GF_RAY_WORKER_SHM_SIZE:-512m}
+    mem_limit: ${GF_RAY_WORKER_MEMORY:-3g}
+    cpus: ${GF_RAY_WORKER_DOCKER_CPUS:-2}
+    command:
+      - sh
+      - -ec
+      - >-
+        NODE_NAME="$(python -c 'import socket; print(socket.gethostbyaddr(socket.gethostbyname(socket.gethostname()))[0].split(".", 1)[0])' 2>/dev/null || hostname)";
+        case "$$NODE_NAME" in *-ray-worker-[0-9]*) ;;
+        *) NODE_NAME="ray-worker-$$NODE_NAME" ;;
+        esac;
+        exec ray start --address=ray-head:6379 --node-name="$$NODE_NAME"
+        --num-cpus=${GF_RAY_WORKER_RAY_CPUS:-2}
+        --object-store-memory=${GF_RAY_WORKER_OBJECT_STORE_BYTES:-402653184} --block
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "from pathlib import Path; import sys; s=Path('/tmp/ray/session_latest/sockets/raylet'); p=any('raylet/raylet' in x.read_text(errors='ignore') for x in Path('/proc').glob('[0-9]*/cmdline')); sys.exit(0 if s.exists() and p else 1)"
+          && ray health-check --address=ray-head:6379
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    deploy:
+      mode: replicated
+      replicas: ${GF_RAY_WORKER_REPLICAS:-2}
+
+  object-storage:
+    image: chrislusf/seaweedfs:4.53@sha256:ccad23e18639c8b98cee17e7100b95830a06077b56d8e5b006d6dcf8ec5e94a0
+    pull_policy: missing
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: 0:0
+    networks:
+      - ray-network
+    volumes:
+      - object-storage-data:/data
+    entrypoint: [/bin/sh]
+    command:
+      - -ec
+      - >-
+        exec weed server -dir=/data -volume.max=32 -s3 -s3.port=8333 -ip=object-storage
+        -metricsPort=9327 -metricsIp=0.0.0.0 -master.telemetry=false
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - printf 'volume.list\n' | weed shell -master=localhost:9333 >/dev/null
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 20s
+
+  postgres:
+    image: postgres:18.7-alpine3.24@sha256:ac1095d3d8f13389d89c7e136adc59e9052b550bb5be1cd5f32348e81502a35a
+    pull_policy: missing
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      POSTGRES_USER: graphfoundry
+      POSTGRES_DB: graphfoundry
+      POSTGRES_HOST_AUTH_METHOD: trust
+      PGDATA: /var/lib/postgresql/18/docker
+    networks:
+      - ray-network
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  neo4j:
+    image: neo4j:5.26.35-community@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c419d0c10296fe6ecf3fd5
+    pull_policy: missing
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      NEO4J_AUTH: neo4j/${GF_NEO4J__PASSWORD:?Set GF_NEO4J__PASSWORD in .env}
+      GF_NEO4J__URI: bolt://neo4j:7687
+      GF_NEO4J__USERNAME: neo4j
+      GF_NEO4J__PASSWORD: ${GF_NEO4J__PASSWORD:?Set GF_NEO4J__PASSWORD in .env}
+      GF_NEO4J__DATABASE: neo4j
+      GF_NEO4J__BATCH_SIZE: ${GF_NEO4J__BATCH_SIZE:-1000}
+    networks:
+      - ray-network
+    volumes:
+      - neo4j-data-volume:/data
+    healthcheck:
+      test: [CMD, neo4j-admin, server, status]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  ray-serve:
+    image: graphfoundry:phase-04
+    pull_policy: build
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 60s
+    user: 0:0
+    depends_on:
+      ray-head:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    environment:
+      RAY_AUTH_MODE: disabled
+      GF_NEO4J__URI: bolt://neo4j:7687
+      GF_NEO4J__USERNAME: neo4j
+      GF_NEO4J__PASSWORD: ${GF_NEO4J__PASSWORD:?Set GF_NEO4J__PASSWORD in .env}
+      GF_NEO4J__DATABASE: neo4j
+      GF_MODEL__MODEL_ID: ${GF_MODEL__MODEL_ID:-HuggingFaceTB/SmolLM2-360M-Instruct}
+      GF_MODEL__REVISION: ${GF_MODEL__REVISION:-a10cc1512eabd3dde888204e902eca88bddb4951}
+      GF_MODEL__TORCH_THREADS: ${GF_MODEL__TORCH_THREADS:-2}
+      GF_MODEL__MAX_PROMPT_TOKENS: ${GF_MODEL__MAX_PROMPT_TOKENS:-1024}
+      GF_MODEL__MAX_NEW_TOKENS: ${GF_MODEL__MAX_NEW_TOKENS:-128}
+    networks:
+      - ray-network
+    cpus: ${GF_RAY_SERVE_DOCKER_CPUS:-2}
+    mem_limit: ${GF_RAY_SERVE_MEMORY:-3g}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://ray-head:8000/health', timeout=2).read()
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 180s
+    command:
+      - sh
+      - -ec
+      - exec ray job submit --address=http://ray-head:8265 -- python -m graphfoundry.serve.app --ray-address=auto --host=0.0.0.0 --port=8000
+
+networks:
+  ray-network: {}
+
+volumes:
+  object-storage-data: {}
+  postgres-data: {}
+  neo4j-data-volume: {}

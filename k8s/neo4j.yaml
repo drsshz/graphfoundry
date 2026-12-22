@@ -1,0 +1,88 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: graphfoundry-neo4j
+  labels:
+    app.kubernetes.io/name: graphfoundry-neo4j
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: graphfoundry-neo4j
+  ports:
+    - name: bolt
+      port: 7687
+      targetPort: bolt
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: graphfoundry-neo4j
+  labels:
+    app.kubernetes.io/name: graphfoundry-neo4j
+spec:
+  serviceName: graphfoundry-neo4j
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: graphfoundry-neo4j
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: graphfoundry-neo4j
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: neo4j
+          image: neo4j:5.26.35-community@sha256:1d8d184679210c332c1ce719bc6b4d17dbed03ee80c419d0c10296fe6ecf3fd5
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NEO4J_AUTH
+              valueFrom:
+                secretKeyRef:
+                  name: graphfoundry-neo4j-admin
+                  key: auth
+            - name: NEO4J_server_memory_heap_initial__size
+              value: 512m
+            - name: NEO4J_server_memory_heap_max__size
+              value: 1G
+            # Community Edition supports database-wide read-only mode through
+            # this configuration; it is intentionally enabled after fixture
+            # bootstrap rather than per-user RBAC.
+            - name: NEO4J_server_databases_read__only
+              value: neo4j
+          ports:
+            - name: bolt
+              containerPort: 7687
+            - name: http
+              containerPort: 7474
+          readinessProbe:
+            exec:
+              command: [neo4j-admin, server, status]
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            exec:
+              command: [neo4j-admin, server, status]
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 8Gi
